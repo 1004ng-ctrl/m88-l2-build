@@ -1,92 +1,54 @@
 name: Patch M88 to L2 APK
-
 on:
   workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
-
-      - name: Unzip source
-        run: |
-          ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
-          echo "ZIP_FILE=$ZIP_FILE"
-          test -n "$ZIP_FILE"
-          unzip -o "$ZIP_FILE"
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v5
+      - uses: actions/checkout@v4
+      - run: |
+          ZIP=$(ls -1 *.zip | head -n 1)
+          unzip -o "$ZIP"
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Locate project dir
-        id: proj
+      - uses: gradle/actions/setup-gradle@v4
+      - id: proj
         run: |
-          GRADLE_FILE=$(find . -maxdepth 5 \( -name "build.gradle" -o -name "build.gradle.kts" \) | grep -v "^./build.gradle" | head -n 1 || true)
-          if [ -z "$GRADLE_FILE" ]; then
-            GRADLE_FILE=$(find . -maxdepth 5 \( -name "build.gradle" -o -name "build.gradle.kts" \) | head -n 1)
-          fi
-          SRC_DIR=$(dirname "$GRADLE_FILE")
-          echo "SRC_DIR=$SRC_DIR"
-          echo "dir=$SRC_DIR" >> "$GITHUB_OUTPUT"
-
-      - name: Patch M88 source for L2_5931
-        run: |
+          G=$(find . -maxdepth 5 \( -name "build.gradle" -o -name "build.gradle.kts" \) | grep -v "^./build.gradle" | head -n 1 || true)
+          [ -z "$G" ] && G=$(find . -maxdepth 5 \( -name "build.gradle" -o -name "build.gradle.kts" \) | head -n 1)
+          DIR=$(dirname "$G")
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+      - run: |
           python3 - << 'PY'
           import pathlib, re
-
-          root = pathlib.Path(".")
-          svc_l2 = "00000800-3c17-d293-8e48-14fe2e4da212"
-          ntf_l2 = "00000802-3c17-d293-8e48-14fe2e4da212"
-          patched = []
-
-          for p in root.rglob("*"):
-              if any(part in (".git", ".gradle", "build") for part in p.parts):
+          svc = "00000800-3c17-d293-8e48-14fe2e4da212"
+          ntf = "00000802-3c17-d293-8e48-14fe2e4da212"
+          cnt = 0
+          for p in pathlib.Path(".").rglob("*"):
+              if any(x in (".git", ".gradle", "build") for x in p.parts):
                   continue
               if p.suffix not in (".java", ".kt", ".xml"):
                   continue
-              text = p.read_text(encoding="utf-8", errors="ignore")
-              orig = text
-
-              text = re.sub(
-                  r"0000080[0-9a-fA-F]-3c17-d293-8e48-14fe2e4da212",
-                  lambda m: ntf_l2 if m.group(0).lower().startswith("00000802") else svc_l2,
-                  text,
-              )
+              t = p.read_text(encoding="utf-8", errors="ignore")
+              o = t
+              t = re.sub(r"0000080[0-9a-fA-F]-3c17-d293-8e48-14fe2e4da212", lambda m: ntf if m.group(0).lower().startswith("00000802") else svc, t)
               if p.suffix in (".java", ".kt"):
-                  text = re.sub(r'(["\'])(M88|m88)(["\'])', r'\1L2\3', text)
-                  text = text.replace('"AA82"', '"AA820040"').replace('"aa82"', '"aa820040"')
+                  t = re.sub(r'(["\'])(M88|m88)(["\'])', r'\1L2\3', t)
+                  t = t.replace('"AA820040"', '"AA82"').replace('"aa820040"', '"aa82"')
+                  t = t.replace('"AA-82-00-40"', '"AA-82"').replace('"aa-82-00-40"', '"aa-82"')
               if p.name == "strings.xml":
-                  text = re.sub(r'(<string name="app_name">)(.*?)(</string>)', r'\1M88-L2 Patched\3', text)
-
-              if text != orig:
-                  p.write_text(text, encoding="utf-8")
-                  patched.append(str(p))
-
-          print(f"Patched {len(patched)} files")
-          for f in patched[:30]:
-              print(" -", f)
+                  t = re.sub(r'(<string name="app_name">)(.*?)(</string>)', r'\1M88-L2 Patched\3', t)
+              if t != o:
+                  p.write_text(t, encoding="utf-8")
+                  cnt += 1
+          print("Patched:", cnt)
           PY
-
-      - name: Build Debug APK
-        run: |
+      - run: |
           cd "${{ steps.proj.outputs.dir }}"
-          if [ -f "./gradlew" ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug --stacktrace
-          else
-            gradle assembleDebug --stacktrace
-          fi
-
-      - name: Upload Patched APK
-        uses: actions/upload-artifact@v4
+          if [ -f ./gradlew ]; then chmod +x ./gradlew && ./gradlew assembleDebug --stacktrace; else gradle assembleDebug --stacktrace; fi
+      - uses: actions/upload-artifact@v4
         with:
           name: m88-l2-patched-apk
           path: "**/build/outputs/apk/debug/*.apk"
