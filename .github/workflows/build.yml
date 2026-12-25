@@ -1,54 +1,12 @@
-name: Patch M88 to L2 APK
+name: Inspect L2 Lines
 on:
   workflow_dispatch:
 jobs:
-  build:
+  inspect:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: |
           ZIP=$(ls -1 *.zip | head -n 1)
           unzip -o "$ZIP"
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
-      - id: proj
-        run: |
-          G=$(find . -maxdepth 5 \( -name "build.gradle" -o -name "build.gradle.kts" \) | grep -v "^./build.gradle" | head -n 1 || true)
-          [ -z "$G" ] && G=$(find . -maxdepth 5 \( -name "build.gradle" -o -name "build.gradle.kts" \) | head -n 1)
-          DIR=$(dirname "$G")
-          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
-      - run: |
-          python3 - << 'PY'
-          import pathlib, re
-          svc = "00000800-3c17-d293-8e48-14fe2e4da212"
-          ntf = "00000802-3c17-d293-8e48-14fe2e4da212"
-          cnt = 0
-          for p in pathlib.Path(".").rglob("*"):
-              if any(x in (".git", ".gradle", "build") for x in p.parts):
-                  continue
-              if p.suffix not in (".java", ".kt", ".xml"):
-                  continue
-              t = p.read_text(encoding="utf-8", errors="ignore")
-              o = t
-              t = re.sub(r"0000080[0-9a-fA-F]-3c17-d293-8e48-14fe2e4da212", lambda m: ntf if m.group(0).lower().startswith("00000802") else svc, t)
-              if p.suffix in (".java", ".kt"):
-                  t = re.sub(r'(["\'])(M88|m88)(["\'])', r'\1L2\3', t)
-                  t = t.replace('"AA820040"', '"AA82"').replace('"aa820040"', '"aa82"')
-                  t = t.replace('"AA-82-00-40"', '"AA-82"').replace('"aa-82-00-40"', '"aa-82"')
-              if p.name == "strings.xml":
-                  t = re.sub(r'(<string name="app_name">)(.*?)(</string>)', r'\1M88-L2 Patched\3', t)
-              if t != o:
-                  p.write_text(t, encoding="utf-8")
-                  cnt += 1
-          print("Patched:", cnt)
-          PY
-      - run: |
-          cd "${{ steps.proj.outputs.dir }}"
-          if [ -f ./gradlew ]; then chmod +x ./gradlew && ./gradlew assembleDebug --stacktrace; else gradle assembleDebug --stacktrace; fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: m88-l2-patched-apk
-          path: "**/build/outputs/apk/debug/*.apk"
+          grep -rnE "0000080|AA-?82|aa82|onCharacteristicChanged|AI 기능|M88|m88" m88-button-test/app/src/main/java | head -n 80
