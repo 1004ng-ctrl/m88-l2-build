@@ -1,22 +1,113 @@
-name: Build APK
+name: Patch M88 to L2 APK
+
 on:
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
       - name: Unzip source
         run: unzip -o DRLEE-AI-Glasses-v8.2.3-Source.zip
-      - uses: actions/setup-java@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Build APK
-        working-directory: m88-button-test
-        run: gradle assembleDebug --stacktrace
-      - uses: actions/upload-artifact@v4
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Locate project dir
+        id: proj
+        run: |
+          SRC_DIR=$(find . -maxdepth 3 -name "build.gradle" -path "*m88-button-test*" | head -n 1 | xargs dirname)
+          if [ -z "$SRC_DIR" ]; then
+            SRC_DIR=$(find . -maxdepth 3 -name "settings.gradle" | head -n 1 | xargs dirname)
+          fi
+          echo "SRC_DIR=$SRC_DIR"
+          echo "dir=$SRC_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Inspect BLE files in m88 source
+        run: |
+          echo "=== BLE / Glasses files ==="
+          find "${{ steps.proj.outputs.dir }}/app/src" -type f \( -iname "*ble*" -o -iname "*glass*" -o -iname "*bt*" -o -iname "*button*" \) || true
+          echo "=== UUID / 0800 / 0802 / AA82 matches ==="
+          grep -rnE "0000080|3c17-d293|aa82|AA-82|onCharacteristicChanged|GlassesController" "${{ steps.proj.outputs.dir }}/app/src" || true
+
+      - name: Patch M88 source for L2_5931
+        run: |
+          python3 - << 'PY'
+          import pathlib, re
+
+          root = pathlib.Path("${{ steps.proj.outputs.dir }}")
+          src_root = root / "app" / "src"
+          if not src_root.exists():
+              raise SystemExit("app/src not found")
+
+          svc_l2 = "00000800-3c17-d293-8e48-14fe2e4da212"
+          ntf_l2 = "00000802-3c17-d293-8e48-14fe2e4da212"
+
+          patched_files = []
+          for p in src_root.rglob("*"):
+              if p.suffix not in (".java", ".kt"):
+                  continue
+              text = p.read_text(encoding="utf-8", errors="ignore")
+              orig = text
+
+              # 1) 기존 080x 계열 UUID를 L2 0800/0802로 통일 (단, 2902 CCCD는 유지)
+              text = re.sub(
+                  r"0000080[0-9a-fA-F]-3c17-d293-8e48-14fe2e4da212",
+                  lambda m: ntf_l2 if m.group(0).lower().startswith("00000802") else svc_l2,
+                  text,
+              )
+
+              # 2) 기기 이름 필터에 L2_5931 / L2 허용 추가
+              if "contains(" in text and ("M88" in text or "m88" in text):
+                  text = re.sub(
+                      r'(\.contains\(["\'])(M88|m88)(["\']\))',
+                      r'(\1\2\3 || name.contains("L2"))',
+                      text,
+                  )
+
+              # 3) AA-82 / AA82 버튼 패킷 비교 시 00-40 / 0040 패턴도 함께 매칭되도록 보완
+              text = text.replace('"AA82"', '"AA820040"')
+              text = text.replace('"aa82"', '"aa820040"')
+
+              # 4) 앱 이름 표기 구분 (원본과 구분해서 설치·확인)
+              if text != orig:
+                  p.write_text(text, encoding="utf-8")
+                  patched_files.append(str(p))
+
+          # strings.xml 앱 이름 변경
+          for strings in src_root.rglob("strings.xml"):
+              s = strings.read_text(encoding="utf-8", errors="ignore")
+              s2 = re.sub(r'(<string name="app_name">)(.*?)(</string>)', r'\1M88-L2 Patched\3', s)
+              if s2 != s:
+                  strings.write_text(s2, encoding="utf-8")
+                  patched_files.append(str(strings))
+
+          print("Patched files:")
+          for f in patched_files:
+              print(" -", f)
+          PY
+
+      - name: Build Debug APK
+        run: |
+          cd "${{ steps.proj.outputs.dir }}"
+          if [ -f "./gradlew" ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
+
+      - name: Upload Patched APK
+        uses: actions/upload-artifact@v4
         with:
-          name: debug-apk
-          path: m88-button-test/app/build/outputs/apk/debug/*.apk
+          name: m88-l2-patched-apk
+          path: "**/build/outputs/apk/debug/*.apk"
