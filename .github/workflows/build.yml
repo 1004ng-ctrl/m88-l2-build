@@ -9,7 +9,6 @@ jobs:
       - run: |
           set -e
           ZIP=$(ls -1 *.zip | head -n 1)
-          echo "ZIP=$ZIP"
           unzip -o "$ZIP"
           ls -la m88-button-test
       - uses: actions/setup-java@v5
@@ -19,45 +18,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: |
           set -e
-          python3 - << 'PY'
-          import pathlib, re
-
-          gc = pathlib.Path("m88-button-test/app/src/main/java/com/drlee/m88test/GlassesController.java")
-          src = gc.read_text(encoding="utf-8", errors="ignore")
-
-          src = src.replace("AI 기능 미지원", "AI 대기(L2)")
-          src = src.replace("MODEL_M88.equals(model)", "true")
-
-          sig = "onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] v)"
-          idx = src.find(sig)
-          if idx != -1 and "L2_BTN" not in src:
-              brace = src.find("{", idx)
-              if brace != -1:
-                  hook = (
-                      '\n            if (c != null && c.getUuid() != null && '
-                      'c.getUuid().toString().toLowerCase().startsWith("00000802") && '
-                      'v != null && v.length >= 2) {\n'
-                      '                if ((v[0] & 0xFF) == 0xAA && (v[1] & 0xFF) == 0x82) {\n'
-                      '                    android.util.Log.i("L2_BTN", "Trigger AA-82 len=" + v.length);\n'
-                      '                }\n'
-                      '            }\n'
-                  )
-                  src = src[:brace + 1] + hook + src[brace + 1:]
-
-          values = pathlib.Path("m88-button-test/app/src/main/res/values/strings.xml")
-          if values.exists():
-              s = values.read_text(encoding="utf-8", errors="ignore")
-              s = re.sub(r'(<string name="app_name">)(.*?)(</string>)', r'\1DRLEE L2\3', s)
-              values.write_text(s, encoding="utf-8")
-
-          gc.write_text(src, encoding="utf-8")
-          print("Patched OK")
-          PY
-      - run: |
-          set -e
           cd m88-button-test
-          chmod +x ./gradlew || true
-          ./gradlew assembleDebug --stacktrace
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --stacktrace
+          else
+            which gradle
+            gradle assembleDebug --stacktrace
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
