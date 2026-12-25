@@ -24,16 +24,23 @@ jobs:
           gc = pathlib.Path("m88-button-test/app/src/main/java/com/drlee/m88test/GlassesController.java")
           src = gc.read_text(encoding="utf-8", errors="ignore")
 
-          # 1. AI 미지원/모델 게이트 문구 및 비교 완화
-          src = src.replace("AI 기능 미지원", "AI 사용 가능(L2)")
+          # 1. AI 미지원/모델 표시 치환
+          src = src.replace("AI 기능 미지원", "AI 활성(L2)")
           src = src.replace("M88 (Genimiro)", "L2_5931 (AI 활성)")
-          src = src.replace("MODEL_M88.equals(model)", "true")
 
-          # 2. 00000802 특성을 대상 특성으로 인식하도록 UUID 필터 보완
-          src = src.replace('equals("0000ffe1', 'equals("00000802')
+          # 2. M88 모델 비교가 L2에서도 통과하도록 완화
+          src = src.replace("MODEL_M88.equals(model)", "(true)")
+          src = src.replace('equals("M88")', '(true)')
+
+          # 3. 선택 모델 저장/반영 시 L2_5931을 유효 모델로 취급
+          src = re.sub(
+              r'(if\s*\(\s*!?\s*isGenimiro\s*\([^)]*\)\s*\))',
+              r'if (true)',
+              src
+          )
+
+          # 4. 00000802 / 0802 특성 인식 및 AA-82 버튼 로그 훅 (중복 방지)
           src = src.replace('contains("ffe1")', '(contains("0802") || contains("ffe1"))')
-
-          # 3. 0802 알림 수신 시 AA-82 버튼 로그 기록 (중복 삽입 방지)
           if "L2_BTN" not in src:
               target = "onCharacteristicChanged("
               pos = 0
@@ -44,7 +51,7 @@ jobs:
                   brace = src.find("{", idx)
                   if brace != -1:
                       snippet = src[idx:brace]
-                      if "BluetoothGattCharacteristic" in snippet and ("byte[]" in snippet or "value" in snippet):
+                      if "BluetoothGattCharacteristic" in snippet:
                           param_char = "c"
                           m_char = re.search(r'BluetoothGattCharacteristic\s+([A-Za-z_]\w*)', snippet)
                           if m_char:
@@ -62,6 +69,9 @@ jobs:
                           break
                   pos = idx + len(target)
 
+          # 5. 홈 카드/버튼 라벨이 L2 선택 시 M88로 덮어써지지 않게 보완
+          src = src.replace('"M88 오디오 장치 미감지', '"L2_5931 오디오 대기')
+
           opens = src.count("{")
           closes = src.count("}")
           if opens != closes:
@@ -75,7 +85,7 @@ jobs:
               s = re.sub(r'(<string name="app_name">)(.*?)(</string>)', r'\1DRLEE L2\3', s)
               strings_xml.write_text(s, encoding="utf-8")
 
-          print("Patched 0802 target & L2 display cleanly")
+          print("Patched L2 selection & 0802 hook")
           PY
       - run: |
           set -euo pipefail
