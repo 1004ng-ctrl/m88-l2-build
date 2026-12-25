@@ -21,11 +21,11 @@ jobs:
           gc = pathlib.Path("m88-button-test/app/src/main/java/com/drlee/m88test/GlassesController.java")
           src = gc.read_text(encoding="utf-8", errors="ignore")
 
-          # 1. 안전한 문자열 치환만 적용 (메서드 본문 정규식 삭제 금지)
+          # 1. AI 미지원 문구 해제 및 모델 체크 완화
           src = src.replace("AI 기능 미지원", "AI 대기(L2)")
           src = src.replace("MODEL_M88.equals(model)", "true")
 
-          # 2. onCharacteristicChanged(byte[] v) 오버로드 본문 시작 직후에만 안전 삽입
+          # 2. onCharacteristicChanged(byte[] v) 오버로드 본문 시작 직후에 로그 훅만 안전 삽입
           sig = "onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] v)"
           idx = src.find(sig)
           if idx != -1 and "L2_BTN" not in src:
@@ -34,26 +34,15 @@ jobs:
                   hook = """
                   if (c != null && c.getUuid() != null && c.getUuid().toString().toLowerCase().startsWith("00000802") && v != null && v.length >= 2) {
                       if ((v[0] & 0xFF) == 0xAA && (v[1] & 0xFF) == 0x82) {
-                          android.util.Log.i("L2_BTN", "Trigger AA-82 len=" + v.length);
-                          try { startVoiceSession("l2-button"); } catch (Throwable ignored) {}
+                          android.util.Log.i("L2_BTN", "Trigger AA-82 len=" + v.length + " b2=" + (v.length > 2 ? (v[2] & 0xFF) : -1) + " b3=" + (v.length > 3 ? (v[3] & 0xFF) : -1));
                       }
                   }
                   """
                   src = src[:brace + 1] + hook + src[brace + 1:]
 
+          # 3. 앱 이름 구분
           values = pathlib.Path("m88-button-test/app/src/main/res/values/strings.xml")
           if values.exists():
               s = values.read_text(encoding="utf-8", errors="ignore")
               s = re.sub(r'(<string name="app_name">)(.*?)(</string>)', r'\1DRLEE L2\3', s)
-              values.write_text(s, encoding="utf-8")
-
-          gc.write_text(src, encoding="utf-8")
-          print("Safe patch applied")
-          PY
-      - run: |
-          cd m88-button-test
-          if [ -f ./gradlew ]; then chmod +x ./gradlew && ./gradlew assembleDebug --stacktrace; else gradle assembleDebug --stacktrace; fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: drlee-l2-apk
-          path: "m88-button-test/**/build/outputs/apk/debug/*.apk"
+              values.write_text(s, encoding="
